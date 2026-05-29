@@ -1,0 +1,26 @@
+{
+  "scenario": "critical",
+  "context": {
+    "data_size": 394136,
+    "feature_count": 5,
+    "need_explainability": true,
+    "latency_constraint": "medium",
+    "criticality": "high",
+    "uncertainty": "high",
+    "has_labels": false
+  },
+  "selected_strategy": [
+    "inspect_dataset",
+    "preprocessing",
+    "isolation_forest",
+    "local_outlier_factor_validation",
+    "multi_detector_score_fusion",
+    "knowledge_graph_enrichment",
+    "sparql_diagnosis",
+    "symbolic_diagnosis_report",
+    "critical_flow_prioritization",
+    "endpoint_aggregation",
+    "human_readable_report"
+  ],
+  "interpretation": "The orchestration layer selects and combines heterogeneous methods according to operational constraints: latency, explainability, uncertainty, criticality, data size and label availability."
+}

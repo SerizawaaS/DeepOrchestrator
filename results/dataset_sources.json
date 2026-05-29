@@ -1,0 +1,19 @@
+{
+  "unsupervised": {
+    "name": "Network Traffic Dataset",
+    "platform": "Kaggle",
+    "author": "Ravikumar Gattu",
+    "url": "https://www.kaggle.com/datasets/ravikumargattu/network-traffic-dataset/code",
+    "files_used": [
+      "output1.csv",
+      "Midterm_53_group.csv"
+    ],
+    "role": "unsupervised anomaly detection, symbolic diagnosis, RDF/SPARQL subsets"
+  },
+  "supervised": {
+    "name": "CIC-IDS2017",
+    "publisher": "Canadian Institute for Cybersecurity",
+    "url": "https://www.unb.ca/cic/datasets/ids-2017.html",
+    "role": "supervised BENIGN vs ATTACK classification and metrics"
+  }
+}

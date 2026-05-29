@@ -1,0 +1,70 @@
+{
+  "scenario": "critical",
+  "context": {
+    "data_size": 394136,
+    "feature_count": 7,
+    "need_explainability": true,
+    "latency_constraint": "medium",
+    "criticality": "high",
+    "uncertainty": "high",
+    "has_labels": false,
+    "sparql_subset_size": 500
+  },
+  "selected_strategy": [
+    "inspect_dataset",
+    "preprocessing",
+    "isolation_forest",
+    "local_outlier_factor_validation",
+    "score_fusion",
+    "multi_detector_score_fusion",
+    "skip_supervised_metrics_no_ground_truth",
+    "symbolic_diagnosis_rules",
+    "knowledge_graph_enrichment",
+    "sparql_priority_subset_top_500",
+    "sparql_diagnosis",
+    "human_readable_rule_report",
+    "critical_flow_prioritization",
+    "endpoint_aggregation",
+    "combine_anomaly_score_and_attack_probability",
+    "human_review_queue"
+  ],
+  "active_rules": [
+    {
+      "id": "R1",
+      "condition": "no label column detected",
+      "action": "activate unsupervised anomaly detection and do not report supervised metrics such as F1 or ROC-AUC"
+    },
+    {
+      "id": "R6",
+      "condition": "latency constraint or SPARQL graph too large",
+      "action": "limit RDF/SPARQL to a reproducible subset of priority flows"
+    },
+    {
+      "id": "R7",
+      "condition": "explainability required",
+      "action": "apply symbolic rules, build RDF triples and run SPARQL queries or equivalent aggregations"
+    },
+    {
+      "id": "R8",
+      "condition": "criticality is high",
+      "action": "prioritize flows with high anomaly score, high attack probability, repeated source/destination or multiple triggered rules"
+    }
+  ],
+  "supervised_branch": {
+    "enabled": false,
+    "models": [],
+    "evaluation": []
+  },
+  "sparql_policy": {
+    "use_subset": true,
+    "subset_size": 500,
+    "priority_criteria": [
+      "highest anomaly score",
+      "highest supervised attack probability when available",
+      "repeated source",
+      "repeated destination",
+      "multiple symbolic rules triggered"
+    ]
+  },
+  "interpretation": "The orchestration layer selects unsupervised, supervised, symbolic and semantic methods according to labels, latency, explainability, uncertainty, criticality and graph size."
+}

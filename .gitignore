@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+
+# Jupyter / cache
+.ipynb_checkpoints/
+.cache/
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
+
+# Archives and compressed files
+*.zip
+*.rar
+*.7z
+
+# Large raw datasets
+data/raw/
+data/**/raw_archive/
+data/**/*.csv
+
+# Heavy trained models
+*.joblib
+*.pkl
+
+# Temporary files
+tmp/
+temp/

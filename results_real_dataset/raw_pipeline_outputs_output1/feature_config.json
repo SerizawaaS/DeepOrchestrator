@@ -1,0 +1,14 @@
+{
+  "numeric_columns": [
+    "Protocol",
+    "Length"
+  ],
+  "categorical_columns": [],
+  "metadata_columns": [
+    "Timestamp",
+    "Source IP",
+    "Destination IP"
+  ],
+  "label_column": null,
+  "dropped_columns": []
+}

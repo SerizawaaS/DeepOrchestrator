@@ -1,0 +1,19 @@
+@prefix ex: <https://example.org/hybrid-ai-network-diagnosis#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:NetworkFlow a owl:Class .
+ex:SuspiciousFlow a owl:Class ; rdfs:subClassOf ex:NetworkFlow .
+ex:CriticalSuspiciousFlow a owl:Class ; rdfs:subClassOf ex:SuspiciousFlow .
+ex:Endpoint a owl:Class .
+ex:SourceEndpoint a owl:Class ; rdfs:subClassOf ex:Endpoint .
+ex:DestinationEndpoint a owl:Class ; rdfs:subClassOf ex:Endpoint .
+ex:Metric a owl:Class .
+ex:Diagnosis a owl:Class .
+
+ex:hasSource a owl:ObjectProperty .
+ex:hasDestination a owl:ObjectProperty .
+ex:hasMetric a owl:ObjectProperty .
+ex:hasDiagnosis a owl:ObjectProperty .
+ex:hasScore a owl:DatatypeProperty .
+ex:triggeredRule a owl:DatatypeProperty .

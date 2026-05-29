@@ -1,0 +1,9 @@
+file,read_rows,attack_rows
+Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv,12000,0
+Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv,12000,7
+Friday-WorkingHours-Morning.pcap_ISCX.csv,12000,0
+Monday-WorkingHours.pcap_ISCX.csv,12000,0
+Thursday-WorkingHours-Afternoon-Infilteration.pcap_ISCX.csv,12000,0
+Thursday-WorkingHours-Morning-WebAttacks.pcap_ISCX.csv,12000,0
+Tuesday-WorkingHours.pcap_ISCX.csv,12000,99
+Wednesday-workingHours.pcap_ISCX.csv,12000,1

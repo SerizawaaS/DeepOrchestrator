@@ -1,0 +1,734 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry,lmodern,microtype,hyperref,booktabs,array,longtable,xcolor,graphicx,fancyhdr,enumitem,listings,float}
+\geometry{margin=2.2cm}
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black}
+\pagestyle{fancy}\fancyhf{}\lhead{DeepOrchestrator}\rhead{Guide doctoral}\cfoot{\thepage}
+\definecolor{lightblue}{RGB}{232,242,255}\definecolor{lightgreen}{RGB}{232,248,238}\definecolor{lightorange}{RGB}{255,245,230}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,backgroundcolor=\color{gray!8},showstringspaces=false,literate={é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {à}{{\`a}}1 {ù}{{\`u}}1 {ç}{{\c{c}}}1 {É}{{\'E}}1 {À}{{\`A}}1 {î}{{\^i}}1 {ï}{{\"i}}1 {ô}{{\^o}}1}
+\title{\textbf{DeepOrchestrator}\\\large Version finale - Proof of concept hybride pour encadrement doctoral}
+\author{Ousmane Souley}
+\date{\today}
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+\begin{abstract}
+Dans ce guide, j'explique à la première personne comment j'ai structuré un pipeline hybride pour le diagnostic d'anomalies réseau. Je présente l'architecture, les algorithmes utilisés, l'analyse du dataset non supervisé Kaggle Network Traffic Dataset de Ravikumar Gattu, la partie supervisée sur CIC-IDS2017, les résultats obtenus, la partie RDF/SPARQL et l'orchestration. J'ai aussi mis les résultats en évidence afin que le document puisse etre donne directement à des docteurs, enseignants ou encadrants.
+\end{abstract}
+
+\vspace{0.5cm}
+\noindent\colorbox{lightblue}{\parbox{0.96\textwidth}{\textbf{Résultat central.} Sur un échantillon reproductible de \textbf{50 000 lignes} extrait du dataset non supervisé Kaggle \textit{Network Traffic Dataset} de Ravikumar Gattu, fichier \texttt{output1.csv}, mon pipeline détecte \textbf{2 501 anomalies}. J'ajoute maintenant une validation supervisée avec \texttt{CIC-IDS2017} : \textbf{2 830 743 flux}, \textbf{557 646 attaques} et deux modèles supervisés (Random Forest et Extra Trees) avec validation croisée, recherche d'hyperparamètres et un Random Forest obtenant un \textbf{F1 attaque de 0.9979} sur le test rapide.}}
+
+\tableofcontents
+\newpage
+
+\section{Vue d'ensemble du projet}
+Dans ce projet, j'ai construit un prototype appelé \textit{DeepOrchestrator}. Mon objectif n'est pas simplement de détecter des anomalies avec un algorithme isolé. J'ai voulu construire une chaîne complète qui transforme un fichier CSV de trafic réseau en diagnostics exploitables.
+
+\begin{center}\fbox{\parbox{0.92\textwidth}{CSV réseau $\rightarrow$ inspection du dataset $\rightarrow$ preprocessing $\rightarrow$ deux branches : (1) détection non supervisée Isolation Forest + LOF, (2) classification supervisée Random Forest + Extra Trees $\rightarrow$ règles symboliques $\rightarrow$ graphe RDF/SPARQL $\rightarrow$ orchestration $\rightarrow$ rapport final.}}\end{center}
+
+Je présente ce projet comme une architecture d'IA hybride parce qu'il combine un niveau data, un niveau machine learning, un niveau symbolique, puis un niveau sémantique et orchestration.
+
+
+\section{Organisation digeste du projet}
+\begin{longtable}{p{0.30\textwidth}p{0.62\textwidth}}
+\toprule\textbf{Dossier ou fichier} & \textbf{Rôle} \\\midrule
+\texttt{src/} & Code Python : inspection, preprocessing, détection, règles, graphe RDF, SPARQL, orchestration. \\
+\texttt{data/} & Datasets utilisés : Kaggle \textit{Network Traffic Dataset} de Ravikumar Gattu (\texttt{output1.csv} et \texttt{Midterm\_53\_group.csv}) pour la partie non supervisée, et \texttt{CIC-IDS2017} pour la partie supervisée. \\
+\texttt{queries/} & Requetes SPARQL permettant d'interroger le graphe de connaissances. \\
+\texttt{ontology/} & Vocabulaire RDF/Turtle utilisé pour structurer les flux, scores et diagnostics. \\
+\texttt{results\_real\_dataset/} & Résultats de la partie non supervisée, déjà calculés et prêts à examiner. \\
+\texttt{results\_supervised\_}\newline\texttt{cicids2017/} & Analyse des labels, métriques supervisées, comparaison Random Forest / Extra Trees, validation croisée, recherche d'hyperparamètres, matrices de confusion et importances de variables pour CIC-IDS2017. \\
+\texttt{docs/} & Guide doctoral, version PDF, source LaTeX et résumé d'une page. \\
+\bottomrule
+\end{longtable}
+
+\section{Analyse du dataset non supervisé Kaggle}
+La partie non supervisée utilise le dataset Kaggle \textit{Network Traffic Dataset} de Ravikumar Gattu. La page de référence est : \url{https://www.kaggle.com/datasets/ravikumargattu/network-traffic-dataset/code}. J'ai testé le pipeline principal sur \texttt{output1.csv}, l'un des deux fichiers fournis par cette source. Le fichier \texttt{output1.csv} contient \textbf{394 136 lignes} et cinq colonnes : \texttt{Timestamp}, \texttt{Source IP}, \texttt{Destination IP}, \texttt{Protocol} et \texttt{Length}.
+
+\begin{center}\colorbox{lightgreen}{\parbox{0.88\textwidth}{\textbf{Lecture simple du dataset.} Chaque ligne représente un flux ou paquet réseau observe. Je dispose de l'adresse source, de l'adresse destination, du protocole et de la longueur. Le dataset est donc adapté à une première détection d'anomalies, même s'il reste limité pour une attribution certaine d'attaque.}}\end{center}
+
+Le pipeline a automatiquement séparé les variables utilisées par le modèle, \texttt{Protocol} et \texttt{Length}, des métadonnées conservées pour l'interprétation : \texttt{Timestamp}, \texttt{Source IP} et \texttt{Destination IP}. Je n'utilise pas directement les adresses IP comme nombres, car une IP n'a pas de sens métrique direct. En revanche, après la détection, les IP sont essentielles pour identifier les sources et destinations qui reviennent souvent dans les anomalies.
+
+\subsection{Deux fichiers non supervisés dans la source Kaggle}
+La source Kaggle contient deux jeux de données exploites separement dans le projet : \texttt{output1.csv} et \texttt{Midterm\_53\_group.csv}. Le premier sert àu run non supervisé principal, aux scores d'anomalie, aux règles symboliques et aux top sources/destinations. Le second est conservé comme jeu non supervisé complémentaire, utile pour tester la robustesse du pipeline sur une structure de données différente et pour construire un sous-ensemble RDF/SPARQL distinct.
+
+\subsection{Absence de label}
+Le dataset ne contient pas de colonne claire \textit{attaque} ou \textit{normal}. Je ne peux donc pas calculer de précision, rappel, F1-score ou ROC-AUC de manière fiable. J'utilise une approche \textbf{non supervisée} : je signale des comportements atypiques, mais je ne déclare pas qu'ils sont automatiquement malveillants.
+
+
+
+\section{Ajout de la partie supervisée avec CIC-IDS2017}
+Pour compléter la partie non supervisée, j'ai ajouté une deuxième branche expérimentale fondée sur \textbf{CIC-IDS2017}, le dataset d'évaluation d'intrusion du Canadian Institute for Cybersecurity : \url{https://www.unb.ca/cic/datasets/ids-2017.html}. Dans le projet, l'archive brute est conservée dans le dossier \texttt{data/supervised\_cicids2017/}. Ce dataset contient une colonne \texttt{Label}. Cette colonne change la nature de l'expérience : je ne fais plus seulement de la détection d'anomalies, je peux entraîner des classifieurs et mesurer objectivement leurs performances.
+
+\begin{center}\colorbox{lightgreen}{\parbox{0.90\textwidth}{\textbf{Rôle des deux jeux de données.} Le dataset Kaggle \textit{Network Traffic Dataset} reste le support de la partie non supervisée : il sert à détecter et expliquer des comportements atypiques sans labels. CIC-IDS2017 est utilisé pour la partie supervisée : il sert à entraîner, valider et comparer des modèles de classification \texttt{BENIGN} contre \texttt{ATTACK}.}}\end{center}
+
+
+\subsection{Table de séparation des datasets}
+\begin{center}\small
+\begin{tabular}{p{0.25\textwidth}p{0.27\textwidth}p{0.33\textwidth}}
+\toprule
+\textbf{Dataset} & \textbf{Fichiers utilisés} & \textbf{Ce qui est fait dessus} \\
+\midrule
+Kaggle \textit{Network Traffic Dataset} - Ravikumar Gattu & \texttt{output1.csv}, \texttt{Midterm\_53\_group.csv} & Détection non supervisée, scores d'anomalie, règles symboliques, RDF, SPARQL sur sous-ensembles. \\
+CIC-IDS2017 & CSV labellisés dans l'archive supervisée & Classification supervisée, train/test, validation croisée, hyperparamètres, métriques. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Analyse des données supervisées}
+Le dataset supervisé contient \textbf{2 830 743 flux} repartis dans huit fichiers CSV. La classe \texttt{BENIGN} contient \textbf{2 273 097 flux}, tandis que les attaques représentent \textbf{557 646 flux}, soit environ \textbf{19.7\%} du volume total. Les attaques les plus présentes sont \texttt{DoS Hulk}, \texttt{PortScan} et \texttt{DDoS}. Les classes très rares, comme \texttt{Heartbleed}, \texttt{Web Attack Sql Injection} ou \texttt{Infiltration}, confirment que le dataset est fortement desequilibre.
+
+\begin{center}\small
+\begin{tabular}{lr}
+\toprule
+\textbf{Label} & \textbf{Nombre de flux} \\
+\midrule
+BENIGN & 2 273 097 \\
+DoS Hulk & 231 073 \\
+PortScan & 158 930 \\
+DDoS & 128 027 \\
+DoS GoldenEye & 10 293 \\
+FTP-Patator & 7 938 \\
+SSH-Patator & 5 897 \\
+DoS slowloris & 5 796 \\
+DoS Slowhttptest & 5 499 \\
+Bot & 1 966 \\
+Web Attack Brute Force & 1 507 \\
+Web Attack XSS & 652 \\
+Infiltration & 36 \\
+Web Attack Sql Injection & 21 \\
+Heartbleed & 11 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Organisation du pipeline supervisé}
+J'ai ajouté et restructuré le script \texttt{src/supervised\_classification\_cicids2017.py}. Le pipeline se déroule dans l'ordre suivant :
+\begin{enumerate}[leftmargin=*]
+  \item lecture du zip CIC-IDS2017 et profil complet des labels ;
+  \item constitution d'un sous-ensemble reproductible pour l'entraînement et la validation croisée ;
+  \item conversion de la cible en probleme binaire : \texttt{BENIGN}=0 et toute attaque=1 ;
+  \item nettoyage des colonnes, remplacement des valeurs infinies, conversion des variables en numérique ;
+  \item suppression des colonnes trop vides ou constantes ;
+  \item imputation mediane dans un \texttt{Pipeline} scikit-learn ;
+  \item entraînement, validation croisée, recherche d'hyperparamètres et test final.
+\end{enumerate}
+
+Pour éviter que la partie expérimentale soit trop lente dans un document de démonstration, le profil des labels est fait sur le dataset complet, mais l'entraînement supervisé utilisé un échantillon plafonné et reproductible. Dans le run fourni, l'échantillon contient \textbf{8 860 flux}, avec \textbf{6 645 lignes pour le train} et \textbf{2 215 lignes pour le test}. Le nombre de variables numériques retenues après nettoyage est \textbf{66}. Cette restriction est indiquée clairement afin de ne pas confondre le volume total du dataset et le volume utilisé pour l'entraînement rapide.
+
+\subsection{Decoupage train/test}
+Le découpage est un \textbf{split stratifié 75/25}. Cela signifie que la proportion \texttt{BENIGN}/\texttt{ATTACK} est préservée dans le train et dans le test. Le paramètre \texttt{random\_state=42} rend le découpage reproductible. Le test n'est pas utilisé pendant la recherche d'hyperparamètres : il reste réservé à l'évaluation finale.
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+\textbf{Partition} & \textbf{Nombre de lignes} & \textbf{Rôle} \\
+\midrule
+Train & 6 645 & apprentissage + validation croisée \\
+Test & 2 215 & évaluation finale uniquement \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Deux algorithmes supervisés}
+J'ai conservé un \textbf{Random Forest} comme premier modèle, puis j'ai ajouté un deuxième algorithme supervisé : \textbf{Extra Trees}. Les deux modèles sont pertinents pour un dataset réseau numérique, car ils gerent bien les relations non linéaires, les interactions entre variables et les distributions déséquilibrées via des poids de classes.
+
+\begin{center}
+\begin{tabular}{p{0.25\textwidth}p{0.62\textwidth}}
+\toprule
+\textbf{Modèle} & \textbf{Rôle dans le projet} \\
+\midrule
+Random Forest & Modèle robuste de référence, base sur plusieurs arbres entraînés sur des sous-echantillons. \\
+Extra Trees & Deuxième modèle supervisé, plus randomisé dans le choix des seuils ; il sert à vérifier si les performances restent stables avec une autre logique d'arbres. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Validation croisée et recherche d'hyperparamètres}
+La validation croisée est faite uniquement sur le train avec \texttt{StratifiedKFold(n\_splits=3)}. La métrique de sélection est le \textbf{F1-score attaque}, car elle equilibre précision et rappel sur la classe importante : les attaques.
+
+La recherche d'hyperparamètres teste les valeurs de \texttt{n\_estimators}, \texttt{max\_depth} et \texttt{min\_samples\_leaf}. Les meilleurs réglages obtenus sont :
+\begin{center}\small
+\begin{tabular}{llrr}
+\toprule
+\textbf{Modèle} & \textbf{Meilleurs hyperparamètres} & \textbf{F1 CV moyen} & \textbf{Écart-type} \\
+\midrule
+Random Forest & \texttt{n=40, depth=None, leaf=1} & 0.9946 & 0.0012 \\
+Extra Trees & \texttt{n=50, depth=None, leaf=1} & 0.9949 & 0.0012 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Métriques calculées}
+Je calcule toutes les métriques utiles pour une classification binaire déséquilibrée : accuracy, balanced accuracy, précision attaque, rappel attaque, F1 attaque, spécificité BENIGN, NPV, taux de faux positifs, taux de faux négatifs, MCC, ROC-AUC, average precision et matrice de confusion.
+
+\begin{center}\small
+\begin{tabular}{lrrrrrrrr}
+\toprule
+\textbf{Modèle} & \textbf{Acc.} & \textbf{Bal. acc.} & \textbf{Prec.} & \textbf{Rappel} & \textbf{F1} & \textbf{ROC-AUC} & \textbf{MCC} & \textbf{FP/FN} \\
+\midrule
+Random Forest & 0.9986 & 0.9983 & 0.9986 & 0.9972 & 0.9979 & 0.9998 & 0.9969 & 1 / 2 \\
+Extra Trees & 0.9968 & 0.9969 & 0.9930 & 0.9972 & 0.9951 & 0.9998 & 0.9928 & 5 / 2 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+La matrice de confusion du Random Forest est : \textbf{TN=1499}, \textbf{FP=1}, \textbf{FN=2}, \textbf{TP=713}. Cela signifie que, sur le test, le modèle détecte presque toutes les attaques tout en produisant très peu de fausses alertes.
+
+\begin{center}\colorbox{lightorange}{\parbox{0.90\textwidth}{\textbf{Lecture des résultats.} Les scores très élevés montrent que les variables de CIC-IDS2017 séparant trafic normal et attaque sont fortement discriminantes dans l'échantillon utilisé. Je les présente avec prudence : il s'agit d'une évaluation supervisée reproductible sur un sous-ensemble plafonné, pas d'une preuve de généralisation industrielle sur tous les réseaux.}}\end{center}
+
+\begin{figure}[H]\centering\includegraphics[width=0.86\textwidth]{figures/supervised_label_distribution.png}\caption{Distribution des labels du dataset supervisé CIC-IDS2017.}\end{figure}
+\begin{figure}[H]\centering\includegraphics[width=0.72\textwidth]{figures/supervised_confusion_matrix.png}\caption{Matrice de confusion du Random Forest sur le test.}\end{figure}
+\begin{figure}[H]\centering\includegraphics[width=0.86\textwidth]{figures/supervised_models_comparison.png}\caption{Comparaison Random Forest / Extra Trees sur les métriques principales.}\end{figure}
+\begin{figure}[H]\centering\includegraphics[width=0.86\textwidth]{figures/supervised_feature_importance.png}\caption{Top des variables les plus importantes pour la classification supervisée.}\end{figure}
+
+\subsection{Lien avec l'approche hybride}
+Cette partie supervisée ne remplace pas la partie non supervisée. Elle la complète. La branche non supervisée est utile lorsqu'aucun label n'est disponible, alors que la branche supervisée sert de validation quantitative quand une vérité terrain existe. Ensemble, les deux branches renforcent le positionnement du projet : détection, évaluation, interprétation symbolique, graphe RDF, SPARQL et orchestration.
+
+
+\section{Évaluation des modèles non supervisés sur CIC-IDS2017}
+
+\subsection{Objectif de l'expérience inverse}
+La question complémentaire est la suivante : peut-on tester les modèles non supervisés, initialement utilisés sur le dataset Kaggle non labellisé, sur un dataset supervisé comme \textbf{CIC-IDS2017} ? La réponse est oui. Dans ce cas, les labels de CIC-IDS2017 ne servent pas à entraîner les modèles non supervisés. Ils sont utilisés \textbf{après le calcul des scores} pour mesurer si les anomalies détectées correspondent effectivement à des attaques.
+
+Cette expérience est utile pour trois raisons. Premièrement, elle donne une évaluation quantitative de la branche non supervisée. Deuxièmement, elle permet de comparer la logique anomalie avec la logique classification supervisée. Troisièmement, elle clarifie le rôle des modèles non supervisés dans l'orchestration : ils ne remplacent pas les classifieurs supervisés, mais ils produisent un score de priorisation exploitable même lorsque les labels sont absents.
+
+\subsection{Protocole expérimental}
+Le protocole utilise CIC-IDS2017 comme dataset supervisé, mais les modèles sont entraînés sans utiliser la colonne \texttt{Label}. Le label est conservé uniquement pour l'évaluation finale.
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Dataset} : CIC-IDS2017.
+  \item \textbf{Sous-ensemble utilisé} : 7 526 lignes, dont 5 000 flux \texttt{BENIGN} et 2 526 flux d'attaque.
+  \item \textbf{Split} : 75\% train et 25\% test, avec stratification sur le label binaire \texttt{BENIGN}/\texttt{ATTACK}.
+  \item \textbf{Variables} : 66 variables numériques conservées après nettoyage des valeurs infinies, colonnes constantes et colonnes trop manquantes.
+  \item \textbf{Modèles non supervisés testés} : Isolation Forest, Local Outlier Factor en mode \texttt{novelty}, et K-Means utilisé comme modèle de clustering avec distance au centroïde.
+  \item \textbf{Usage des labels} : les labels ne sont pas utilisés pendant l'apprentissage ; ils servent uniquement a calculer ROC-AUC, average precision, F1, rappel, précision, MCC et matrice de confusion.
+\end{itemize}
+
+Le seuillage est realise de manière controlee : les flux avec les scores d'anomalie les plus élevés sont marques comme attaques en respectant le taux d'attaque observe dans le train, soit 0.3356. Cela evite de choisir un seuil directement optimise sur le test.
+
+\subsection{Résultats quantitatifs}
+
+\begin{center}
+\small
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Modèle non supervisé & ROC-AUC & AP & Bal. Acc. & Prec. & Rappel & F1 & MCC & FP/FN \\
+\midrule
+Isolation Forest & 0.6156 & 0.3881 & 0.5343 & 0.3813 & 0.3813 & 0.3813 & 0.0685 & 391/391 \\
+K-Means Distance & 0.5142 & 0.3335 & 0.4199 & 0.2294 & 0.2294 & 0.2294 & -0.1602 & 487/487 \\
+Local Outlier Factor & 0.3633 & 0.2730 & 0.4080 & 0.2136 & 0.2136 & 0.2136 & -0.1840 & 497/497 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{figures/unsupervised_on_cicids2017_roc_auc.png}
+\caption{Comparaison ROC-AUC des modèles non supervisés évalués sur CIC-IDS2017.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{figures/unsupervised_on_cicids2017_f1.png}
+\caption{F1 attaque après seuillage des scores d'anomalie.}
+\end{figure}
+
+\subsection{Lecture des résultats}
+Isolation Forest est le meilleur modèle non supervisé dans cette expérience, avec une ROC-AUC de 0.6156 et une average precision de 0.3881. Le résultat est supérieur au hasard, mais reste nettement plus faible que les résultats obtenus par Random Forest et Extra Trees dans la partie supervisée. Ce comportement est attendu : un modèle non supervisé ne cherche pas explicitement a apprendre la frontiere \texttt{BENIGN}/attaque ; il cherche plutôt des observations atypiques dans l'espace des variables.
+
+Local Outlier Factor obtient un score faible dans ce test. Cela peut s'expliquer par la structure du sous-ensemble CIC-IDS2017 : certaines attaques ne sont pas forcément des points localement isoles, mais peuvent former des groupes denses. K-Means Distance donne un résultat proche du hasard pour la séparation binaire, mais sa pureté de clusters atteint 0.7455. Cela signifie que certains groupes capturent une organisation du trafic, même si la distance au centroïde n'est pas suffisante pour classer correctement les attaques.
+
+\subsection{Conclusion méthodologique}
+Cette expérience montre que les modèles non supervisés peuvent être testés sur un dataset supervisé comme CIC-IDS2017, à condition de bien distinguer deux usages des labels :
+
+\begin{enumerate}[leftmargin=*]
+  \item les labels ne sont pas utilisés pour entraîner les modèles non supervisés ;
+  \item les labels sont utilisés après coup pour évaluer la qualité des scores d'anomalie.
+\end{enumerate}
+
+La conclusion est donc nuancée. Les modèles non supervisés sont utiles pour prioriser et expliquer des flux suspects, surtout lorsque les labels sont absents. En revanche, sur CIC-IDS2017, les modèles supervisés restent plus adaptés pour la classification attaque/bénin. Dans l'orchestration finale, cela justifie la règle suivante : si des labels fiables sont disponibles, la branche supervisée est privilégiée pour la décision ; si les labels sont absents ou incomplets, la branche non supervisée produit un score de risque et alimente l'ontologie RDF/SPARQL.
+
+\begin{center}\colorbox{lightorange}{\parbox{0.90\textwidth}{\textbf{Point important.} Cette évaluation inverse ne contredit pas la partie non supervisée. Elle montre plutôt son positionnement : la détection d'anomalies est un outil de priorisation, tandis que la classification supervisée est l'outil principal lorsque des labels de qualité sont disponibles.}}\end{center}
+
+\section{Inference supervisée sur les données non labellisées Kaggle}
+\subsection{Question posee}
+La question expérimentale est la suivante : peut-on utiliser ce que le modèle supervisé apprend sur \textbf{CIC-IDS2017}, qui contient des labels, pour inférer des informations sur les flux non labellisés du dataset Kaggle \textit{Network Traffic Dataset} de Ravikumar Gattu ? La réponse est oui techniquement, mais avec une limite importante : les prédictions sur Kaggle ne sont pas des vérités terrain. Elles doivent être interprétées comme des \textbf{pseudo-labels} ou comme un \textbf{score de priorisation}, car les deux datasets n'ont pas exactement les mêmes variables ni la même distribution.
+
+\subsection{Alignement des variables}
+Pour faire cette inférence croisée, j'ai ajouté un script dédié dans le dossier \texttt{src/}. Le modèle ne réutilise pas toutes les variables de CIC-IDS2017, car beaucoup n'existent pas dans Kaggle. Il utilise uniquement des variables transférables liées à la taille des paquets.
+
+\begin{center}\small
+\begin{tabular}{p{0.30\textwidth}p{0.58\textwidth}}
+\toprule
+\textbf{Source} & \textbf{Variables utilisées pour le transfert} \\
+\midrule
+CIC-IDS2017 & \texttt{Packet Length Mean}, \texttt{Max Packet Length}, \texttt{Min Packet Length}, \texttt{Packet Length Std}, \texttt{Packet Length Variance}, \texttt{Average Packet Size}. \\
+Kaggle Network Traffic Dataset & \texttt{Length}, projetée en moyenne, minimum, maximum et taille moyenne. Comme chaque ligne Kaggle représente un paquet/événement simple, l'écart-type et la variance sont fixés à 0 pour l'inférence. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Ce choix est volontairement conservateur. Il evite d'inventer des variables absentes du dataset Kaggle. En contrepartie, le transfert est moins riche que l'apprentissage supervisé complet sur CIC-IDS2017.
+
+\subsection{Évaluation du modèle transférable sur CIC-IDS2017}
+Avant d'appliquer le modèle sur Kaggle, j'ai évalué un modèle supervisé entraîné seulement avec les variables transférables. Cette étape est importante : elle mesure ce que le modèle peut apprendre avec les seules variables communes ou approximables. Deux modèles sont comparés : Random Forest et Extra Trees.
+
+\begin{center}\small
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Modèle} & \textbf{F1 attaque} & \textbf{Rappel} & \textbf{Precision} & \textbf{ROC-AUC} & \textbf{MCC} & \textbf{FP/FN} \\
+\midrule
+Random Forest & 0.8511 & 0.7407 & 1.0000 & 0.9809 & 0.8597 & 0 / 7 \\
+Extra Trees & 0.1444 & 0.9630 & 0.0781 & 0.9886 & 0.2586 & 307 / 1 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Le Random Forest est retenu pour l'inférence, car il donne le meilleur compromis sur le test : aucun faux positif dans ce run et un F1 attaque de 0.8511. Cependant, son rappel attaque est plus faible que celui de Extra Trees. Cela confirme que les variables de taille de paquet portent une partie du signal, mais qu'elles ne suffisent pas à reproduire toute la richesse du dataset CIC-IDS2017.
+
+\subsection{Inference sur les deux fichiers Kaggle non labellisés}
+Le modèle Random Forest transférable est ensuite appliqué aux deux fichiers non labellisés du dataset Kaggle : \texttt{output1.csv} et \texttt{Midterm\_53\_group.csv}. Pour chaque ligne, le pipeline ajoute :
+\begin{itemize}[leftmargin=*]
+  \item \texttt{supervised\_pseudo\_label} : pseudo-label obtenu au seuil 0.5 ;
+  \item \texttt{supervised\_attack\_probability} : probabilité d'attaque estimée ;
+  \item \texttt{supervised\_confidence} : confiance de la prédiction ;
+  \item \texttt{supervised\_relative\_risk\_band} : rang relatif dans le dataset Kaggle ;
+  \item \texttt{transfer\_warning} : rappel que le pseudo-label n'est pas une vérité terrain.
+\end{itemize}
+
+\begin{center}\small
+\begin{tabular}{p{0.26\textwidth}rrp{0.26\textwidth}}
+\toprule
+\textbf{Dataset Kaggle} & \textbf{Lignes} & \textbf{Proba moy.} & \textbf{Classement relatif} \\
+\midrule
+\texttt{output1.csv} & 394136 & 0.0002 & top 1\%: 3942; top 5\%: 15765; top 10\%: 19707 \\
+\texttt{Midterm\_53\_group.csv} & 394136 & 0.0002 & top 1\%: 3942; top 5\%: 15765; top 10\%: 19707 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Au seuil absolu 0.5, le nombre de pseudo-attaques est egal a 0 pour les deux fichiers.
+
+Le résultat principal est que le modèle ne prédit aucune attaque au seuil absolu 0.5. Ce n'est pas un echec de calcul : c'est un résultat méthodologique. Il montre que le transfert direct CIC-IDS2017 vers Kaggle est trop faible avec les seules variables communes disponibles. La bonne exploitation consiste donc à utiliser la sortie supervisée comme un \textbf{classement relatif de risque}, et non comme une classification certaine.
+
+\subsection{Évaluation indirecte avec la branche non supervisée}
+Comme Kaggle n'a pas de labels, il est impossible de calculer accuracy, précision ou rappel directement sur Kaggle. J'ai donc ajouté une évaluation indirecte : comparaison entre la probabilité supervisée d'attaque et le score d'anomalie non supervisé déjà calculé sur \texttt{output1.csv}.
+
+\begin{center}\small
+\begin{tabular}{lr}
+\toprule
+\textbf{Indicateur indirect sur output1.csv} & \textbf{Valeur} \\
+\midrule
+Lignes comparées avec score non supervisé & 50000 \\
+Correlation Spearman proba supervisée / score anomalie & 0.1293 \\
+Part du top 10\% non supervisé aussi dans le top 10\% supervisé & 1.0000 \\
+Taux de pseudo-attaque dans le top 10\% non supervisé & 0.0000 \\
+Taux de pseudo-attaque global au seuil 0.5 & 0.0000 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+La corrélation positive mais faible indique que les deux branches ne mesurent pas exactement la même chose. La branche non supervisée reste donc la branche principale pour Kaggle. La branche supervisée transférée sert seulement de signal secondaire de priorisation.
+
+\begin{center}\colorbox{lightorange}{\parbox{0.90\textwidth}{\textbf{Décision méthodologique.} Dans le rapport, les sorties supervisées sur Kaggle sont appelees pseudo-labels ou scores de priorisation. Elles ne sont pas présentees comme des labels réels. Pour obtenir une vraie évaluation supervisée sur Kaggle, il faudrait disposer de labels humains ou d'une correspondance beaucoup plus riche entre les variables CIC-IDS2017 et Kaggle.}}\end{center}
+
+\begin{figure}[H]\centering\includegraphics[width=0.82\textwidth]{figures/relative_risk_counts_kaggle.png}\caption{Classement relatif supervisé sur les deux fichiers Kaggle.}\end{figure}
+\begin{figure}[H]\centering\includegraphics[width=0.82\textwidth]{figures/attack_probability_distribution_output1.png}\caption{Distribution des probabilites supervisées d'attaque sur output1.csv.}\end{figure}
+\begin{figure}[H]\centering\includegraphics[width=0.82\textwidth]{figures/hybrid_score_scatter_top1000.png}\caption{Comparaison entre score d'anomalie non supervisé et probabilité supervisée sur les flux prioritaires.}\end{figure}
+
+\subsection{Règles ajoutees à l'orchestration}
+L'orchestration prend maintenant en compte cette nouvelle branche par des règles explicites :
+\begin{itemize}[leftmargin=*]
+  \item \textbf{R9} : si les variables entre CIC-IDS2017 et Kaggle peuvent être alignées, alors activer l'inférence supervisée sur données non labellisées.
+  \item \textbf{R10} : si \texttt{supervised\_attack\_probability >= 0.5}, alors attribuer un pseudo-label \texttt{ATTACK\_PSEUDO}, sans le considérer comme vérité terrain.
+  \item \textbf{R11} : si aucun flux n'atteint le seuil 0.5, alors utiliser le rang relatif supervisé \texttt{top\_1\%}, \texttt{top\_5\%} ou \texttt{top\_10\%} comme signal faible de priorisation.
+  \item \textbf{R12} : si un flux est à la fois dans le top non supervisé et dans le top supervisé relatif, alors augmenter sa priorité dans le rapport RDF/SPARQL.
+  \item \textbf{R13} : si le pseudo-label supervisé contredit un score d'anomalie élevé, alors classer le flux comme cas ambigu à vérifier, au lieu de forcer une décision automatique.
+\end{itemize}
+
+\section{Prétraitement}
+J'ai construit un preprocessing automatique pour que le projet puisse s'adapter à plusieurs datasets réseau. Le module \texttt{preprocessing.py} détecte les colonnes, impute les valeurs manquantes, standardise les variables numériques et encode les variables categorielles. Cette étape est nécessaire parce que les algorithmes de détection travaillent sur des vecteurs numériques.
+
+\section{Algorithmes utilisés et justification}
+\subsection{Isolation Forest}
+J'ai utilisé \textbf{Isolation Forest} parce que cet algorithme est adapté aux grands volumes de données et ne demande pas de labels. L'idée est que les anomalies sont plus faciles à isoler que les points normaux. Si une observation est séparée rapidement dans des arbres aléatoires, elle est considérée comme plus suspecte.
+
+\subsection{Local Outlier Factor}
+J'ai aussi utilisé \textbf{Local Outlier Factor}. LOF raisonne localement : il compare la densité d'un point à celle de ses voisins. Cela permet de détecter des points incohérents dans leur voisinage, même s'ils ne sont pas extrêmes globalement.
+
+\subsection{Fusion des scores}
+Je fusionne les deux scores avec une ponderation :\
+\begin{center}\fbox{\parbox{0.78\textwidth}{\centering\texttt{ensemble\_score = 0.65 * isolation\_score + 0.35 * lof\_score}}}\end{center}\
+J'accorde plus de poids a Isolation Forest car il est plus stable sur un grand échantillon, tout en conservant l'apport local de LOF.
+
+\section{Résultats principaux mis en évidence}
+\begin{center}\colorbox{lightorange}{\parbox{0.90\textwidth}{\textbf{Résultat expérimental.} Sur \textbf{50 000 lignes}, le pipeline a détecte \textbf{2 501 anomalies}. Le score maximal observe est \textbf{0.993} et le score moyen du top 500 est \textbf{0.595}.}}\end{center}
+
+\subsection{Sources les plus suspectes}
+\begin{center}\begin{tabular}{lr}\toprule\textbf{Source IP} & \textbf{Flux suspects} \\\midrule
+192.167.7.162 & 343\\
+10.27.3.2 & 122\\
+10.25.3.2 & 9\\
+192.167.7.191 & 3\\
+0.0.0.0 & 2\\
+\bottomrule\end{tabular}\end{center}
+La source \texttt{192.167.7.162} ressort très fortement. Dans mon interprétation, cela peut correspondre à une machine qui génère beaucoup de flux atypiques ou à une source impliquée dans un comportement de scan. Il faut vérifier ce résultat avec des journaux réseau complémentaires.
+
+\subsection{Destinations les plus suspectes}
+\begin{center}\begin{tabular}{lr}\toprule\textbf{Destination IP} & \textbf{Flux suspects} \\\midrule
+146.75.78.73 & 186\\
+192.167.7.162 & 131\\
+10.27.3.2 & 118\\
+192.167.255.255 & 23\\
+35.186.194.58 & 18\\
+\bottomrule\end{tabular}\end{center}
+La destination \texttt{146.75.78.73} est la plus récurrente. Cela peut indiquer un service souvent cible ou simplement un point de trafic très sollicité. Le pipeline donne une priorité d'investigation, pas une conclusion définitive.
+
+\subsection{Protocoles observés dans les flux suspects}
+\begin{center}\begin{tabular}{lr}\toprule\textbf{Protocole} & \textbf{Flux suspects} \\\midrule
+17 & 277\\
+6 & 222\\
+1 & 1\\
+\bottomrule\end{tabular}\end{center}
+
+\subsection{Top 10 des flux les plus suspects}
+\begin{center}\small\begin{tabular}{rllrrr}\toprule Rank & Source & Destination & Proto & Length & Score \\\midrule
+1 & 192.167.7.162 & 35.186.194.58 & 6 & 12762 & 0.993 \\
+2 & 192.167.7.162 & 35.186.194.58 & 6 & 11350 & 0.974 \\
+3 & 192.167.7.162 & 35.186.194.58 & 6 & 11350 & 0.974 \\
+4 & 192.167.7.162 & 146.75.78.73 & 6 & 8814 & 0.937 \\
+5 & 192.167.7.162 & 146.75.78.73 & 6 & 7718 & 0.897 \\
+6 & 192.167.7.162 & 146.75.78.73 & 6 & 7354 & 0.868 \\
+7 & 192.167.7.162 & 146.75.78.73 & 6 & 7354 & 0.868 \\
+8 & 192.167.7.162 & 146.75.78.73 & 6 & 16114 & 0.862 \\
+9 & 192.167.7.162 & 146.75.78.73 & 6 & 16085 & 0.861 \\
+10 & 192.167.7.162 & 146.75.78.73 & 6 & 16085 & 0.861 \\
+\bottomrule\end{tabular}\end{center}
+
+\subsection{Règles symboliques déclenchées}
+\begin{center}
+\small
+\begin{tabular}{p{0.67\textwidth}r}
+\toprule
+\textbf{Interprétation des règles} & \textbf{Nombre} \\
+\midrule
+Score ML suspect + source répétée + destination répétée & 426\\
+Score ML suspect + destination répétée & 23\\
+Score ML suspect + source répétée & 19\\
+Score haut + source répétée + destination répétée & 14\\
+Score critique + source répétée + destination répétée & 13\\
+\bottomrule
+\end{tabular}
+\end{center}
+Ces règles transforment les scores en hypotheses comprehensibles : flux suspect selon le ML, source répétée, destination répétée, score haut ou score critique.
+
+\section{Visualisation des résultats}
+\begin{figure}[H]\centering\includegraphics[width=0.82\textwidth]{figures/score_distribution_top500.png}\caption{Distribution des scores d'anomalie dans le top 500.}\end{figure}
+\begin{figure}[H]\centering\includegraphics[width=0.82\textwidth]{figures/top_sources.png}\caption{Sources les plus présentes dans les flux suspects.}\end{figure}
+\begin{figure}[H]\centering\includegraphics[width=0.82\textwidth]{figures/top_destinations.png}\caption{Destinations les plus présentes dans les flux suspects.}\end{figure}
+
+\section{Diagnostic symbolique}
+Après la détection ML, je ne veux pas seulement produire une colonne \texttt{is\_anomaly}. Je veux expliquer pourquoi un flux mérite d'etre regardé. Les règles regardént si le score ML est suspect, si la source revient souvent, si la destination revient souvent, et si le score atteint un niveau haut ou critique. La sortie devient alors plus lisible : \textit{potential compromised/scanning source}, \textit{potential targeted destination/service} ou \textit{critical suspicious flow}.
+
+\section{Ontologie, graphe RDF et SPARQL}
+Cette section précise l'ontologie utilisée dans le projet, car c'est elle qui fait le lien entre la détection non supervisée et l'explication interrogeable par SPARQL. Ici, l'ontologie n'est pas une ontologie cyber complète comme une base CTI avec acteurs, CVE, campagnes et familles de malwares. C'est volontairement une ontologie légère, centrée sur les flux réseau reellement présents dans le dataset Kaggle \textit{Network Traffic Dataset} de Ravikumar Gattu.
+
+\subsection{Rôle de l'ontologie dans le projet}
+L'ontologie sert à transformer les résultats de détection en un graphe de connaissances. Le modèle non supervisé produit des scores, mais ces scores seuls restent difficiles à exploiter par un analyste. L'ontologie ajoute une structure explicite : elle dit qu'un flux suspect a une source, une destination, un protocole, une longueur, un score d'anomalie, des règles déclenchées et un diagnostic symbolique.
+
+\begin{center}\colorbox{lightblue}{\parbox{0.91\textwidth}{\textbf{Idée centrale.} Le machine learning détecte des flux atypiques ; l'ontologie organise ces flux sous forme de concepts et de relations ; SPARQL permet ensuite de poser des questions lisibles sur les sources, destinations, scores et diagnostics.}}\end{center}
+
+\subsection{Choix de conception}
+J'ai fait trois choix principaux pour l'ontologie.
+
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Rester proche des données disponibles.} Les fichiers non supervisés contiennent surtout des informations de trafic : source, destination, protocole, longueur et timestamp. J'evite donc d'ajouter des concepts non observés comme \texttt{ThreatActor}, \texttt{CVE} ou \texttt{MalwareFamily}.
+\item \textbf{Garder une ontologie explicable et facile à alimenter.} Chaque ligne suspecte du CSV peut devenir un individu RDF. Cette stratégie rend le passage CSV $\rightarrow$ RDF simple, reproductible et verifiable.
+\item \textbf{Relier le ML aux règles symboliques.} Les scores d'anomalie, les sources répétées, les destinations répétées et les diagnostics sont modélisés dans le graphe pour expliquer pourquoi un flux est prioritaire.
+\end{enumerate}
+
+\subsection{Classes principales}
+L'entité centrale est \texttt{NetworkFlow}. Elle représente une observation de trafic réseau issue du dataset non supervisé. Une sous-classe \texttt{SuspiciousFlow} représente les flux qui ont été retenus par la détection d'anomalies. Une sous-classe plus forte, \texttt{CriticalSuspiciousFlow}, peut être utilisée lorsque le score ou les règles indiquent un risque élevé.
+
+\begin{center}
+\small
+\begin{tabular}{p{0.29\textwidth}p{0.57\textwidth}}
+\toprule
+\textbf{Classe} & \textbf{Rôle dans le projet} \\
+\midrule
+\texttt{NetworkFlow} & Flux ou paquet réseau observe dans le dataset non supervisé. C'est l'unite principale du graphe. \\
+\texttt{SuspiciousFlow} & Flux sélectionne par Isolation Forest, LOF ou fusion des scores comme atypique. \\
+\texttt{CriticalSuspiciousFlow} & Flux suspect avec score très élevé ou combinaison de règles critique. \\
+\texttt{Endpoint} & Entite réseau générale, utilisée pour représenter une adresse source ou destination. \\
+\texttt{SourceEndpoint} & Adresse source associée à un flux. Elle aide a reperer les sources récurrentes. \\
+\texttt{DestinationEndpoint} & Adresse destination associée à un flux. Elle aide a reperer les cibles ou services récurrents. \\
+\texttt{Metric} & Mesure associée au flux : score d'anomalie, longueur ou probabilité selon la branche. \\
+\texttt{Diagnosis} & Interprétation symbolique issue des règles : source répétée, destination répétée, score critique, etc. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Proprietes RDF utilisées}
+Les propriétés ont été choisies pour couvrir deux besoins : decrire le flux et justifier la décision. Les propriétés descriptives servent à identifier le trafic ; les propriétés explicatives servent a reliér le flux aux sorties ML et aux règles.
+
+\begin{center}
+\small
+\begin{tabular}{p{0.25\textwidth}p{0.20\textwidth}p{0.43\textwidth}}
+\toprule
+\textbf{Propriete} & \textbf{Type} & \textbf{Pourquoi ce choix} \\
+\midrule
+\texttt{hasSource} & Objet & Relie un flux a sa source. Utile pour détecter les sources qui reviennent souvent dans les anomalies. \\
+\texttt{hasDestination} & Objet & Relie un flux a sa destination. Utile pour identifier des cibles ou services frequemment touches. \\
+\texttt{hasProtocol} & Donnée & Conserve le protocole observe, par exemple TCP, UDP ou autre valeur disponible dans le CSV. \\
+\texttt{hasLength} & Donnée & Conserve la longueur du flux ou paquet, variable importante du dataset Kaggle. \\
+\texttt{hasTimestamp} & Donnée & Permet de garder l'ordre temporel lorsque la colonne est présente. \\
+\texttt{hasScore} & Donnée & Stocke le score d'anomalie calculé par la branche non supervisée. \\
+\texttt{hasRiskLevel} & Donnée & Traduit le score en niveau lisible : faible, moyen, haut ou critique. \\
+\texttt{triggeredRule} & Donnée & Liste les règles symboliques déclenchées pour expliquer le diagnostic. \\
+\texttt{hasDiagnosis} & Objet & Relie le flux à une interprétation exploitable par un analyste. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Exemple de modelisation d'un flux}
+Un flux suspect du fichier \texttt{output1.csv} est transformé en ressource RDF. La représentation ci-dessous illustre la logique, même si les valeurs exactes dependent de la ligne analysee.
+
+\begin{lstlisting}
+ex:flow_000001 a ex:SuspiciousFlow ;
+    ex:hasSource ex:source_192_168_1_10 ;
+    ex:hasDestination ex:destination_10_0_0_5 ;
+    ex:hasProtocol "TCP" ;
+    ex:hasLength 34500 ;
+    ex:hasScore 0.87 ;
+    ex:hasRiskLevel "high" ;
+    ex:triggeredRule "score haut" ;
+    ex:triggeredRule "source répétée" ;
+    ex:hasDiagnosis ex:potential_scanning_source .
+\end{lstlisting}
+
+Cette structure permet de passer d'une ligne tabulaire à une représentation sémantique. L'interet est que le flux n'est plus seulement une ligne CSV : il devient une entité reliée à une source, une destination, des mesures et une explication.
+
+
+\subsection{Visualisation du graphe sémantique}
+Pour rendre la couche RDF plus lisible, j'ai ajouté deux visualisations du graphe sémantique. La première figure montre la structure conceptuelle de l'ontologie : les classes principales, les propriétés RDF et le rôle de l'orchestrateur. Elle sert à expliquer comment les flux, les endpoints, les scores, les niveaux de risque, les règles et les diagnostics sont reliés.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.96\textwidth]{figures/ontology_overview_graph.png}
+    \caption{Vue simplifiee de l'ontologie DeepOrchestrator : classes, propriétés RDF et liens avec l'orchestration.}
+\end{figure}
+
+La seconde figure montre un exemple concret d'instance RDF. Elle part d'un flux suspect fictif \texttt{Flow\_001} et illustre les triplets qui peuvent être générés après la détection non supervisée : source, destination, protocole, longueur, score d'anomalie, niveau de risque, règles déclenchées et diagnostic. Cette représentation aide à comprendre pourquoi SPARQL devient utile : chaque élément du diagnostic peut être interrogé comme une relation du graphe.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.96\textwidth]{figures/rdf_instance_graph_sample.png}
+    \caption{Exemple d'instance RDF pour un flux suspect : le résultat ML devient un ensemble de relations explicables et interrogeables.}
+\end{figure}
+
+Ces visualisations ne remplacent pas le fichier \texttt{network\_anomaly\_ontology.ttl}. Elles jouent un rôle pedagogique dans le rapport : montrer que l'ontologie n'est pas seulement une définition abstraite, mais une couche de représentation qui relié les données, les scores, les règles et les décisions. Le script \texttt{src/visualize\_semantic\_graph.py} permet de regenerer ces figures.
+
+\subsection{Pourquoi ne pas avoir choisi une ontologie cyber plus lourde}
+J'ai evite une ontologie très large de cybersécurité pour ne pas inventer des informations absentes du dataset. Par exemple, le dataset Kaggle ne donne pas directement de CVE, de famille de malware, de tactique MITRE ATT\&CK ou d'identité d'attaquant. Ajouter ces concepts donnerait une impression de richesse, mais introduirait des hypotheses non verifiees.
+
+Le choix retenu est donc pragmatique :
+\begin{center}\fbox{\parbox{0.86\textwidth}{Données présentes dans le CSV $\rightarrow$ concepts RDF simples $\rightarrow$ règles explicables $\rightarrow$ requêtes SPARQL reproductibles.}}\end{center}
+
+\subsection{Lien entre ontologie et règles d'orchestration}
+L'ontologie est aussi utile pour l'orchestration. Les règles \texttt{R3} a \texttt{R8} s'appuient sur des informations que le graphe peut stocker : score d'anomalie, repetition d'une source, repetition d'une destination, niveau de risque et diagnostic. L'orchestrateur peut ainsi produire une sortie plus claire : non seulement \textit{ce flux est suspect}, mais aussi \textit{ce flux est suspect parce que son score est élevé et sa source apparait souvent dans les anomalies}.
+
+\begin{center}
+\small
+\begin{tabular}{p{0.20\textwidth}p{0.32\textwidth}p{0.34\textwidth}}
+\toprule
+\textbf{Element} & \textbf{Origine} & \textbf{Usage dans l'orchestration} \\
+\midrule
+\texttt{hasScore} & Isolation Forest / LOF & Prioriser les flux selon leur niveau d'anomalie. \\
+\texttt{hasSource} & Colonnes du CSV & Reperer les sources récurrentes et les hypotheses de scan. \\
+\texttt{hasDestination} & Colonnes du CSV & Reperer les destinations ou services souvent touches. \\
+\texttt{triggeredRule} & Diagnostic symbolique & Expliquer pourquoi une alerte est remontee. \\
+\texttt{hasRiskLevel} & Seuils de décision & Trier les flux en faible, moyen, haut ou critique. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Requetes SPARQL attendues}
+SPARQL me permet ensuite de poser des questions structurees sur les résultats non supervisés. Par exemple, je peux recuperer les sources qui apparaissent le plus souvent parmi les flux suspects :
+\begin{lstlisting}
+SELECT ?source (COUNT(?flow) AS ?count)
+WHERE {
+  ?flow a ex:SuspiciousFlow ;
+        ex:hasSource ?source .
+}
+GROUP BY ?source
+ORDER BY DESC(?count)
+\end{lstlisting}
+
+Je peux aussi demander les flux prioritaires, c'est-a-dire ceux qui combinent un score élevé et des règles explicatives :
+\begin{lstlisting}
+SELECT ?flow ?source ?destination ?score ?rule
+WHERE {
+  ?flow a ex:SuspiciousFlow ;
+        ex:hasSource ?source ;
+        ex:hasDestination ?destination ;
+        ex:hasScore ?score ;
+        ex:triggeredRule ?rule .
+  FILTER(?score >= 0.80)
+}
+ORDER BY DESC(?score)
+\end{lstlisting}
+
+Cette partie montre que le projet ne s'arrete pas au machine learning. Je peux reliér les anomalies, les entités réseau, les scores et les diagnostics dans une représentation interrogeable et explicable.
+
+\subsection{Limite technique observee}
+Dans l'environnement de test, la génération ML, les règles et le graphe RDF fonctionnent. La requête SPARQL sur le graphe complet a été plus lente que prévu. Pour produire le rapport final, j'ai donc calculé des agrégations équivalentes depuis \texttt{diagnosed\_anomalies.csv}. Cette limite montre qu'il faudra optimiser le graphe ou utiliser un triplestore dédié pour des volumes plus grands. Dans le document, je précise donc que le sous-ensemble RDF/SPARQL sert à l'explication et à la démonstration, tandis que les calculs ML et les métriques supervisées restent effectués dans leurs branches respectives.
+
+
+\section{Orchestration}
+La couche d'orchestration ne sert plus seulement à choisir entre une analyse rapide et une analyse explicable. Elle prend maintenant en compte les \textbf{deux familles de méthodes} du projet : la détection non supervisée et la classification supervisée. Son rôle est de decider quelles briques activer selon le contexte : presence de labels, besoin de métriques, contrainte de latence, besoin d'explication, criticité et taille du graphe RDF/SPARQL.
+
+\begin{center}\colorbox{lightblue}{\parbox{0.91\textwidth}{\textbf{Idée centrale de l'orchestration.} Si le dataset n'a pas de labels, l'orchestrateur privilégie la branche non supervisée : Isolation Forest, LOF, fusion des scores, règles symboliques et RDF/SPARQL. Si le dataset contient une colonne de label, il active aussi la branche supervisée : train/test stratifié, validation croisée, recherche d'hyperparamètres, comparaison Random Forest / Extra Trees et calcul des métriques.}}\end{center}
+
+\subsection{Organisation du pipe orchestre}
+Dans la version enrichie, le pipeline est organise comme une chaîne de décision. Les étapes ne sont pas exécutees aveuglement : elles sont activees si les conditions sont remplies.
+
+\begin{center}
+\small
+\begin{tabular}{p{0.25\textwidth}p{0.34\textwidth}p{0.31\textwidth}}
+\toprule
+\textbf{Etape} & \textbf{Condition d'activation} & \textbf{Sortie produite} \\\midrule
+Profil dataset & Toujours & Nombre de lignes, colonnes, types, presence ou absence de label \\
+Branche non supervisée & Toujours utile, surtout sans label & Scores d'anomalie, flux suspects, top sources/destinations \\
+Branche supervisée & Seulement si une colonne de label existe & Modèles entraînés, métriques, validation croisée, meilleurs hyperparamètres \\
+Règles symboliques & Après scores ML ou probabilites supervisées & Hypotheses lisibles et niveaux de criticité \\
+RDF/SPARQL & Si explicabilité demandee et volume acceptable & Graphe interrogeable, requêtes sur sources, destinations, règles \\
+Sous-ensemble SPARQL & Si le graphe complet est trop lent & Graphe reduit aux flux les plus suspects et requêtes plus rapides \\
+Rapport final & Toujours & Synthese opérationnelle et scientifique \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Règles d'orchestration explicites}
+Pour rendre la logique plus claire, j'explicite les règles comme une politique de décision. Elles peuvent être lues comme des règles \textit{si... alors...}.
+
+\begin{center}
+\small
+\begin{tabular}{p{0.12\textwidth}p{0.38\textwidth}p{0.40\textwidth}}
+\toprule
+\textbf{Règle} & \textbf{Condition} & \textbf{Action de l'orchestrateur} \\\midrule
+R1 & Pas de colonne de label & Activer la détection non supervisée et interdire les métriques supervisées comme F1 ou ROC-AUC. \\
+R2 & Colonne de label disponible & Activer la branche supervisée, transformer la cible en \texttt{BENIGN}=0 et \texttt{ATTACK}=1, puis calculer les métriques. \\
+R3 & Dataset supervisé desequilibre & Utiliser un split stratifié, des poids de classes et des métriques robustes : balanced accuracy, F1, MCC, ROC-AUC et average precision. \\
+R4 & Besoin de validation scientifique & Ajouter une validation croisée sur le train et une recherche d'hyperparamètres sans toucher au test final. \\
+R5 & Besoin de robustesse modèle & Comparer au moins deux modèles : Random Forest et Extra Trees. \\
+R6 & Latence forte ou démonstration rapide & Reduire le volume d'entraînement et limiter le graphe RDF/SPARQL à un sous-ensemble reproductible. \\
+R7 & Besoin d'explicabilité & Appliquer les règles symboliques, construire le graphe RDF et produire des requêtes SPARQL ou des agrégations équivalentes. \\
+R8 & Criticite élevée & Prioriser les flux avec score haut, score critique, source répétée, destination répétée ou forte probabilité d'attaque. \\
+R9 & Variables CIC-IDS2017/Kaggle partiellement alignables & Activer l'inférence supervisée sur données non labellisées. \\
+R10 & Probabilite supervisée $\geq$ 0.5 sur Kaggle & Produire un pseudo-label attaque, sans le traiter comme vérité terrain. \\
+R11 & Aucun flux Kaggle ne dépasse 0.5 & Utiliser le rang relatif supervisé : top 1\%, top 5\% ou top 10\%. \\
+R12 & Top non supervisé et top supervisé relatif se recoupent & Augmenter la priorité hybride du flux. \\
+R13 & Score non supervisé élevé mais confiance supervisée faible & Classer le flux comme cas ambigu à vérifier. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Lien entre supervision et règles symboliques}
+La partie supervisée apporte une information supplémentaire : une probabilité d'attaque ou une classe prédite. Cette information peut être combinée avec les règles déjà utilisées dans la partie non supervisée. Ainsi, les règles ne reposent plus uniquement sur le score d'anomalie ; elles peuvent aussi exploiter la confiance d'un classifieur.
+
+\begin{center}
+\small
+\begin{tabular}{p{0.32\textwidth}p{0.54\textwidth}}
+\toprule
+\textbf{Signal utilisé} & \textbf{Interprétation dans l'orchestration} \\\midrule
+Score d'anomalie élevé & Le flux est atypique par rapport au reste du trafic, même sans label. \\
+Probabilite supervisée d'attaque élevée & Le flux ressemble à des attaques connues dans CIC-IDS2017. \\
+Source répétée & La machine source apparait souvent dans les anomalies ; elle peut être a investiguer en priorité. \\
+Destination répétée & Le service ou l'hote de destination apparait souvent ; il peut être cible ou très expose. \\
+Score critique + probabilité attaque élevée & Cas prioritaire : les deux branches du pipeline convergent vers un signal fort. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Scenarios d'orchestration}
+J'ai conservé les trois scenarios \texttt{fast}, \texttt{explainable} et \texttt{critical}, mais je les interprété maintenant avec la branche supervisée.
+
+\begin{center}
+\small
+\begin{tabular}{p{0.18\textwidth}p{0.33\textwidth}p{0.39\textwidth}}
+\toprule
+\textbf{Scenario} & \textbf{Objectif} & \textbf{Méthodes activees} \\\midrule
+\texttt{fast} & Obtenir vite une première alerte & Prétraitement, Isolation Forest rapide, règles légères, éventuellement modèle supervisé déjà entraîné. \\
+\texttt{explainable} & Produire une analyse lisible & Détection non supervisée, classification supervisée si labels, règles, RDF, SPARQL sur sous-ensemble. \\
+\texttt{critical} & Maximiser la qualité de diagnostic & Non supervisé + supervisé, validation croisée, hyperparamètres, comparaison de modèles, règles complètes, priorisation humaine. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Gestion du sous-ensemble RDF/SPARQL}
+La partie SPARQL peut devenir lente si tous les flux suspects sont convertis en triples RDF. Pour garder une démonstration reproductible, j'ai ajouté une règle d'orchestration : lorsque le graphe complet dépasse un volume raisonnable ou que le temps de requête devient trop long, je construis un \textbf{sous-graphe} limite aux flux les plus importants. Ce sous-ensemble peut être choisi par score d'anomalie, par probabilité supervisée d'attaque, ou par combinaison des deux.
+
+Concretement, le sous-graphe SPARQL doit contenir en priorité :
+\begin{enumerate}[leftmargin=*]
+  \item les flux avec score d'anomalie le plus élevé ;
+  \item les flux prédits comme attaque avec forte probabilité par Random Forest ou Extra Trees ;
+  \item les flux dont la source ou la destination est répétée ;
+  \item les flux qui declenchent plusieurs règles symboliques ;
+  \item un échantillon de flux normaux pour garder un point de comparaison.
+\end{enumerate}
+
+\begin{center}\colorbox{lightorange}{\parbox{0.90\textwidth}{\textbf{Clarification importante.} Le sous-ensemble SPARQL ne remplace pas l'analyse complète. Il sert à rendre l'explication sémantique plus rapide et lisible dans le PDF. Les métriques supervisées restent calculées sur le split train/test défini dans la partie supervisée, tandis que SPARQL sert surtout à interroger les cas prioritaires.}}\end{center}
+
+\subsection{Sortie attendue de l'orchestrateur}
+La sortie de l'orchestration doit être un rapport JSON ou Markdown qui indique : le scenario choisi, la presence ou non de labels, les branches activees, les règles appliquees, le modèle supervisé retenu, les principales métriques, la taille du sous-graphe SPARQL et la liste priorisee des flux à examiner. Cette sortie fait le lien entre les résultats experimentaux et une utilisation opérationnelle par un analyste.
+
+\section{Ce que l'on peut faire avec ce projet}
+Avec ce prototype, je peux analyser un dataset réseau, détecter des flux atypiques sans labels, identifier les sources et destinations récurrentes, produire des hypotheses explicables, construire un graphe RDF, interroger les résultats avec SPARQL et présenter une architecture d'IA hybride reproductible.
+
+Pour une suite de recherche, je pourrais enrichir les labels, comparer plusieurs modèles supervisés, tester plusieurs datasets publics, integrer SHAP, utiliser un vrai triplestore RDF, ajouter du raisonnement temporel et comparer plusieurs politiques d'orchestration.
+
+
+\section{Perspectives de recherche}
+Ce proof of concept ouvre plusieurs perspectives qui pourraient être approfondies dans un cadre doctoral. L'objectif n'est pas seulement d'améliorer les scores d'un modèle isolé, mais de faire évoluer \textit{DeepOrchestrator} vers une architecture capable de combiner détection, explication et aide à la décision.
+
+\subsection{Apprentissage par renforcement à partir de données labellisées}
+Une première perspective consiste a explorer des méthodes d'apprentissage par renforcement, en s'appuyant d'abord sur les données labellisées de \textbf{CIC-IDS2017}. Contrairement aux modèles supervisés, qui apprennent a prédire une classe, un agent par renforcement apprendrait une \textbf{politique d'action}. L'objectif serait de determiner quelle décision prendre après l'analyse d'un flux réseau : ne rien faire, surveiller, générer une alerte, prioriser pour un analyste, ajuster un seuil ou recommander une action de mitigation simulee.
+
+Dans une première phase, les labels de CIC-IDS2017 pourraient servir a construire un environnement simulé. Un flux correctement identifié comme attaque et priorisé donnerait une récompense positive, tandis qu'une attaque ignorée ou une alerte inutile donnerait une pénalité. Cette approche permettrait de transformer les labels existants en signal de récompense et d'étudier des stratégies de décision plus fines que la simple classification.
+
+\begin{center}\colorbox{lightblue}{\parbox{0.90\textwidth}{\textbf{Perspective RL.} Les données labellisées ne serviraient pas seulement à entraîner un classifieur, mais aussi à définir une fonction de récompense pour apprendre une politique d'orchestration : quand alerter, quand surveiller, quand demander une validation humaine et quand abaisser ou relever un seuil.}}\end{center}
+
+Les états possibles de l'agent pourraient combiner plusieurs signaux déjà produits par le pipeline : probabilité supervisée d'attaque, score d'anomalie, cluster, rareté du comportement, niveau de risque RDF, règles déclenchées et historique des alertes. Les actions seraient évaluées de manière offline dans un premier temps, car les datasets utilisés sont statiques et ne constituent pas un environnement interactif en temps réel.
+
+\subsection{Vers une orchestration adaptative}
+Une deuxième perspective est de rendre l'orchestration moins statique. Dans la version actuelle, les règles R1 a R13 sont définies explicitement afin de rendre la décision lisible. Dans une suite de recherche, ces règles pourraient être completees par un mécanisme adaptatif capable d'apprendre quels signaux sont les plus utiles selon le contexte : type de protocole, distribution des scores, niveau de confiance des modèles ou coût attendu d'une fausse alerte.
+
+Cette extension permettrait de comparer trois niveaux de décision : une décision purement supervisée, une décision non supervisée fondée sur l'anomalie, et une décision hybride adaptative combinant apprentissage, ontologie et récompenses.
+
+\subsection{Amelioration de l'explicabilité}
+Une autre piste consiste a enrichir l'explicabilité. Les modèles supervisés pourraient être accompagnes de méthodes comme SHAP ou permutation importance pour identifier les variables les plus influentes. Les sorties de ces méthodes pourraient ensuite etre ajoutees au graphe RDF afin de reliér une prédiction a ses facteurs explicatifs.
+
+L'ontologie pourrait egalement etre enrichie progressivement, par exemple avec des notions de fenêtre temporelle, de fréquence d'apparition d'une adresse IP, de rôle d'un port ou de relation entre plusieurs flux. L'objectif serait de passer d'un graphe descriptif à un graphe de diagnostic plus riche.
+
+\subsection{Évaluation sur plusieurs datasets et robustesse}
+Enfin, une perspective importante concerne la robustesse inter-datasets. Les expériences déjà réalisées montrent que le transfert direct entre CIC-IDS2017 et le dataset Kaggle doit être interprété avec prudence, car les variables et les distributions ne sont pas identiques. Une suite logique serait de tester DeepOrchestrator sur d'autres datasets publics de détection d'intrusion et de mesurer la stabilité des modèles, des seuils et des règles.
+
+Cette perspective est centrale pour une thèse, car elle permettrait d'étudier la généralisation, l'adaptation de domaine et la confiance dans les systèmes hybrides appliqués à la cybersécurité.
+
+
+\section{Limites et positionnement scientifique}
+Je présente les résultats avec prudence. Dans la partie non supervisée, sans label, je ne peux pas affirmer qu'une anomalie est une attaque. En revanche, je peux affirmer que mon pipeline détecte des comportements atypiques et les transformé en signaux d'investigation. Le projet est donc une preuve de concept d'aide au diagnostic, pas un IDS industriel complet.
+
+La contribution principale est l'intégration : détection non supervisée, classification supervisée, règles symboliques, graphe RDF, SPARQL et orchestration. C'est cette combinaison qui rend le projet intéressant pour une discussion doctorale.
+
+
+\section{Mentions finales sur les datasets}
+Pour éviter toute ambiguïté, je garde la séparation suivante dans tout le projet. La partie non supervisée correspond àu Kaggle \textit{Network Traffic Dataset} de Ravikumar Gattu. Elle utilise \texttt{output1.csv} et \texttt{Midterm\_53\_group.csv}, sans labels, pour produire des scores d'anomalie, des règles et des requêtes RDF/SPARQL. La partie supervisée correspond à CIC-IDS2017. Elle utilise des labels \texttt{BENIGN}/attaque pour entraîner Random Forest et Extra Trees et pour calculer les métriques de classification.
+
+\section{Conclusion}
+J'ai construit une chaîne de diagnostic réseau complète et interpretable. Le test sur le vrai dataset montre que le systeme isolé un ensemble cohérent de flux suspects, avec des concentrations fortes autour de certaines sources et destinations. Le projet est suffisamment structure pour etre présente, discute et etendu dans un cadre de recherche.
+\end{document}

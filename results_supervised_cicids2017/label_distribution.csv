@@ -1,0 +1,16 @@
+label,rows,type
+BENIGN,2273097,normal
+DoS Hulk,231073,attaque
+PortScan,158930,attaque
+DDoS,128027,attaque
+DoS GoldenEye,10293,attaque
+FTP-Patator,7938,attaque
+SSH-Patator,5897,attaque
+DoS slowloris,5796,attaque
+DoS Slowhttptest,5499,attaque
+Bot,1966,attaque
+Web Attack - Brute Force,1507,attaque
+Web Attack - XSS,652,attaque
+Infiltration,36,attaque
+Web Attack - Sql Injection,21,attaque
+Heartbleed,11,attaque

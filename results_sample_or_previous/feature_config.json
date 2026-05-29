@@ -1,0 +1,17 @@
+{
+  "numeric_columns": [
+    "No.",
+    "Length"
+  ],
+  "categorical_columns": [
+    "Protocol"
+  ],
+  "metadata_columns": [
+    "Time",
+    "Source",
+    "Destination",
+    "Info"
+  ],
+  "label_column": null,
+  "dropped_columns": []
+}

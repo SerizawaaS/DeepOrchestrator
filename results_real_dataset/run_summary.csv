@@ -1,0 +1,2 @@
+dataset,full_rows,sample_rows_tested,features_used,metadata_columns,label_column,contamination,threshold,anomalies_detected,top_exported_for_symbolic_diagnosis,max_ensemble_score,mean_top500_ensemble_score
+output1.csv (processed real dataset from archive),394136,50000,"Protocol, Length","Timestamp, Source IP, Destination IP",,0.05,0.37871564057896173,2501,500,0.9932381053009308,0.5950417618305518

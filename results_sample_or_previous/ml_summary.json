@@ -1,0 +1,28 @@
+{
+  "rows_used": 10000,
+  "features_used": {
+    "numeric": [
+      "No.",
+      "Length"
+    ],
+    "categorical": [
+      "Protocol"
+    ]
+  },
+  "metadata_columns": [
+    "Time",
+    "Source",
+    "Destination",
+    "Info"
+  ],
+  "label_column": null,
+  "contamination": 0.05,
+  "threshold": 0.37683527433943154,
+  "anomalies_detected": 500,
+  "lof_neighbors": 35,
+  "evaluation_if_label_present": {},
+  "outputs": [
+    "/mnt/data/proj/results/anomaly_scores.csv",
+    "/mnt/data/proj/results/suspicious_flows.csv"
+  ]
+}

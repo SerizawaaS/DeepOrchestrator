@@ -1,0 +1,9 @@
+PREFIX ex: <https://example.org/hybrid-ai-network-diagnosis#>
+SELECT ?flow ?score ?rank
+WHERE {
+  ?flow a ex:SuspiciousFlow ;
+        ex:hasScore ?score ;
+        ex:hasRank ?rank .
+}
+ORDER BY ASC(?rank)
+LIMIT 20

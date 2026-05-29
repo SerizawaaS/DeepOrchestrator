@@ -1,0 +1,10 @@
+PREFIX ex: <https://example.org/hybrid-ai-network-diagnosis#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?sourceLabel (COUNT(?flow) AS ?nbFlows)
+WHERE {
+  ?flow a ex:SuspiciousFlow ; ex:hasSource ?source .
+  ?source rdfs:label ?sourceLabel .
+}
+GROUP BY ?sourceLabel
+ORDER BY DESC(?nbFlows)
+LIMIT 20

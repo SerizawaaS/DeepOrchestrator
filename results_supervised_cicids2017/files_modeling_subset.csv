@@ -1,0 +1,9 @@
+file,sampled_rows_for_modeling,attack_rows_in_sample
+Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv,30000,9889
+Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv,30000,7
+Friday-WorkingHours-Morning.pcap_ISCX.csv,30000,2
+Monday-WorkingHours.pcap_ISCX.csv,30000,0
+Thursday-WorkingHours-Afternoon-Infilteration.pcap_ISCX.csv,30000,0
+Thursday-WorkingHours-Morning-WebAttacks.pcap_ISCX.csv,30000,418
+Tuesday-WorkingHours.pcap_ISCX.csv,30000,2657
+Wednesday-workingHours.pcap_ISCX.csv,30000,433

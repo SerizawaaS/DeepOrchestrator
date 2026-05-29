@@ -1,0 +1,8 @@
+PREFIX ex: <https://example.org/hybrid-ai-network-diagnosis#>
+SELECT ?rule (COUNT(?flow) AS ?nbFlows)
+WHERE {
+  ?flow a ex:SuspiciousFlow ; ex:triggeredRule ?rule .
+}
+GROUP BY ?rule
+ORDER BY DESC(?nbFlows)
+LIMIT 20
